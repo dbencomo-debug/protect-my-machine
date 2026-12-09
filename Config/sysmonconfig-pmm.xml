@@ -1,0 +1,303 @@
+<!--
+  Protect My Machine - Sysmon configuration (workstation profile)
+  Target: Sysmon v15.x (schema 4.90). Include and exclude filters are kept in separate RuleGroups (one filter per RuleGroup).
+  Note: the "end with any" condition crashes Sysmon 15.22 (exit 0xC0000409), so lists of extensions use one "end with" rule each. Install/update with Install-PMMLogging.ps1.
+  Design goals:
+    * Full process creation and network visibility (feeds daily log + behavioral analysis)
+    * Targeted coverage of persistence, credential access, defense evasion and tampering
+    * Low noise: heavy-volume events (ImageLoad, FileDelete archiving, Clipboard) left off
+  Rule names carry MITRE ATT&CK technique IDs; they surface in the RuleName field of each event.
+  Tune after 1-2 weeks: review the noisiest Image/QueryName values and add excludes below.
+-->
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>SHA256,IMPHASH</HashAlgorithms>
+  <CheckRevocation/>
+  <DnsLookup>False</DnsLookup>
+  <EventFiltering>
+
+    <!-- Event 1: Process creation - log everything except a few very noisy, benign processes -->
+    <RuleGroup name="ProcessCreate" groupRelation="or">
+      <ProcessCreate onmatch="exclude">
+        <Image condition="is">C:\Windows\System32\conhost.exe</Image>
+        <Image condition="is">C:\Windows\System32\backgroundTaskHost.exe</Image>
+        <Image condition="is">C:\Windows\System32\RuntimeBroker.exe</Image>
+        <Image condition="is">C:\Windows\System32\SearchProtocolHost.exe</Image>
+        <Image condition="is">C:\Windows\System32\SearchFilterHost.exe</Image>
+        <Image condition="is">C:\Windows\System32\audiodg.exe</Image>
+        <CommandLine condition="begin with">C:\Windows\system32\wermgr.exe -upload</CommandLine>
+      </ProcessCreate>
+    </RuleGroup>
+
+    <!-- Event 2: File creation time changed (timestomping) in user-writable locations -->
+    <RuleGroup name="FileCreateTime-include" groupRelation="or">
+      <FileCreateTime onmatch="include">
+        <TargetFilename name="T1070.006,Timestomp" condition="contains any">\Users\;\ProgramData\;\Windows\Temp\</TargetFilename>
+      </FileCreateTime>
+    </RuleGroup>
+    <RuleGroup name="FileCreateTime-exclude" groupRelation="or">
+      <FileCreateTime onmatch="exclude">
+        <Image condition="end with">\OneDrive.exe</Image>
+        <Image condition="end with">\setup.exe</Image>
+        <Image condition="end with">\msiexec.exe</Image>
+      </FileCreateTime>
+    </RuleGroup>
+
+    <!-- Event 3: Network connections - everything except browsers / collaboration clients (covered by DNS) -->
+    <RuleGroup name="NetworkConnect" groupRelation="or">
+      <NetworkConnect onmatch="exclude">
+        <Image condition="end with">\msedge.exe</Image>
+        <Image condition="end with">\chrome.exe</Image>
+        <Image condition="end with">\firefox.exe</Image>
+        <Image condition="end with">\ms-teams.exe</Image>
+        <Image condition="end with">\msedgewebview2.exe</Image>
+        <Image condition="end with">\OneDrive.exe</Image>
+        <Image condition="end with">\OUTLOOK.EXE</Image>
+        <Image condition="is">C:\ProgramData\Microsoft\Windows Defender\Platform\MsMpEng.exe</Image>
+        <DestinationIp condition="is">127.0.0.1</DestinationIp>
+        <DestinationIp condition="is">::1</DestinationIp>
+      </NetworkConnect>
+    </RuleGroup>
+
+    <!-- Event 4 (service state) and 16 (config change) are always logged - used for tamper detection -->
+
+    <!-- Event 5: Process terminated - off (volume) -->
+    <RuleGroup name="ProcessTerminate" groupRelation="or">
+      <ProcessTerminate onmatch="include"/>
+    </RuleGroup>
+
+    <!-- Event 6: Driver loaded - log anything not validly signed by Microsoft -->
+    <RuleGroup name="DriverLoadMicrosoft" groupRelation="and">
+      <DriverLoad onmatch="exclude">
+        <Signature condition="begin with">Microsoft</Signature>
+        <SignatureStatus condition="is">Valid</SignatureStatus>
+      </DriverLoad>
+    </RuleGroup>
+
+    <!-- Event 7: Image loaded - off (very high volume). Enable selectively if investigating. -->
+    <RuleGroup name="ImageLoad" groupRelation="or">
+      <ImageLoad onmatch="include"/>
+    </RuleGroup>
+
+    <!-- Event 8: CreateRemoteThread - rare and high value; log all -->
+    <RuleGroup name="CreateRemoteThread" groupRelation="or">
+      <CreateRemoteThread onmatch="exclude">
+        <SourceImage condition="is">C:\Windows\System32\wbem\WmiPrvSE.exe</SourceImage>
+        <SourceImage condition="is">C:\Windows\System32\csrss.exe</SourceImage>
+      </CreateRemoteThread>
+    </RuleGroup>
+
+    <!-- Event 9: Raw disk access (credential / NTDS theft, wipers) -->
+    <RuleGroup name="RawAccessRead" groupRelation="or">
+      <RawAccessRead onmatch="exclude">
+        <Image condition="is">C:\Windows\System32\svchost.exe</Image>
+        <Image condition="is">C:\Windows\System32\vds.exe</Image>
+        <Image condition="is">C:\Windows\System32\defrag.exe</Image>
+        <Image condition="begin with">C:\ProgramData\Microsoft\Windows Defender\Platform\</Image>
+      </RawAccessRead>
+    </RuleGroup>
+
+    <!-- Event 10: Process access - LSASS credential dumping -->
+    <RuleGroup name="ProcessAccessLsass-include" groupRelation="or">
+      <ProcessAccess onmatch="include">
+        <TargetImage name="T1003.001,LSASS" condition="end with">\lsass.exe</TargetImage>
+      </ProcessAccess>
+    </RuleGroup>
+    <RuleGroup name="ProcessAccessLsass-exclude" groupRelation="or">
+      <ProcessAccess onmatch="exclude">
+        <SourceImage condition="is">C:\Windows\System32\svchost.exe</SourceImage>
+        <SourceImage condition="is">C:\Windows\System32\wininit.exe</SourceImage>
+        <SourceImage condition="is">C:\Windows\System32\csrss.exe</SourceImage>
+        <SourceImage condition="is">C:\Windows\System32\wbem\WmiPrvSE.exe</SourceImage>
+        <SourceImage condition="is">C:\Windows\System32\lsm.exe</SourceImage>
+        <SourceImage condition="begin with">C:\ProgramData\Microsoft\Windows Defender\Platform\</SourceImage>
+        <SourceImage condition="begin with">C:\Program Files\Windows Defender Advanced Threat Protection\</SourceImage>
+        <GrantedAccess condition="is">0x1000</GrantedAccess>
+        <GrantedAccess condition="is">0x100000</GrantedAccess>
+      </ProcessAccess>
+    </RuleGroup>
+
+    <!-- Event 11: File created - persistence locations and executable/script drops -->
+    <RuleGroup name="FileCreate-include" groupRelation="or">
+      <FileCreate onmatch="include">
+        <!-- PMM-Tamper first: when several include rules match, Sysmon reports the FIRST rule name -->
+        <TargetFilename name="T1574,PMM-Tamper" condition="begin with">C:\ProgramData\ProtectMyMachine\Scripts\</TargetFilename>
+        <TargetFilename name="T1574,PMM-Tamper" condition="begin with">C:\ProgramData\ProtectMyMachine\Config\</TargetFilename>
+        <TargetFilename name="T1547.001,StartupFolder" condition="contains">\Start Menu\Programs\Startup\</TargetFilename>
+        <TargetFilename name="T1053.005,ScheduledTask" condition="begin with">C:\Windows\System32\Tasks\</TargetFilename>
+        <TargetFilename name="T1543.003,Driver" condition="begin with">C:\Windows\System32\drivers\</TargetFilename>
+        <TargetFilename name="T1546,WMI-MOF" condition="end with">.mof</TargetFilename>
+        <TargetFilename name="T1204,Download" condition="contains">\Downloads\</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.exe</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.dll</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.sys</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.ps1</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.psm1</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.vbs</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.vbe</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.js</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.jse</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.hta</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.bat</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.cmd</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.scr</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.lnk</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.iso</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.img</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.vhd</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.vhdx</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.msi</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.one</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.xll</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.wsf</TargetFilename>
+        <TargetFilename name="T1059,ScriptOrBinaryDrop" condition="end with">.cpl</TargetFilename>
+        <TargetFilename name="T1137,OfficeStartup" condition="contains any">\Microsoft\Word\STARTUP\;\Microsoft\Excel\XLSTART\;\Microsoft\Templates\Normal.dotm</TargetFilename>
+      </FileCreate>
+    </RuleGroup>
+    <RuleGroup name="FileCreate-exclude" groupRelation="or">
+      <FileCreate onmatch="exclude">
+        <Image condition="begin with">C:\ProgramData\Microsoft\Windows Defender\</Image>
+        <Image condition="end with">\TiWorker.exe</Image>
+        <Image condition="end with">\TrustedInstaller.exe</Image>
+        <TargetFilename condition="contains">\AppData\Local\Microsoft\Edge\User Data\</TargetFilename>
+        <TargetFilename condition="contains">\AppData\Local\Google\Chrome\User Data\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\SoftwareDistribution\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\WinSxS\</TargetFilename>
+      </FileCreate>
+    </RuleGroup>
+
+    <!-- Events 12/13/14: Registry - autostart, defense evasion, credential settings -->
+    <RuleGroup name="Registry-include" groupRelation="or">
+      <RegistryEvent onmatch="include">
+        <TargetObject name="T1547.001,RunKey" condition="contains any">\CurrentVersion\Run;\CurrentVersion\Policies\Explorer\Run;\CurrentVersion\Explorer\User Shell Folders\Startup</TargetObject>
+        <TargetObject name="T1547.004,Winlogon" condition="contains any">\Winlogon\Shell;\Winlogon\Userinit;\Winlogon\Notify</TargetObject>
+        <TargetObject name="T1546.012,IFEO" condition="contains any">\Image File Execution Options\;\SilentProcessExit\</TargetObject>
+        <TargetObject name="T1546.010,AppInit" condition="contains">\AppInit_DLLs</TargetObject>
+        <TargetObject name="T1543.003,Service" condition="begin with">HKLM\System\CurrentControlSet\Services\</TargetObject>
+        <TargetObject name="T1547.005,LSA" condition="contains any">\Control\Lsa\Security Packages;\Control\Lsa\Authentication Packages;\Control\Lsa\Notification Packages;\Control\Lsa\RunAsPPL;\Control\SecurityProviders\WDigest\UseLogonCredential</TargetObject>
+        <TargetObject name="T1562.001,DefenderTamper" condition="contains any">\Microsoft\Windows Defender\Exclusions\;\Policies\Microsoft\Windows Defender\;\Windows Defender\Real-Time Protection\</TargetObject>
+        <TargetObject name="T1562.002,LoggingTamper" condition="contains any">\Policies\Microsoft\Windows\PowerShell\;\Control\WMI\Autologger\;\Services\EventLog\;\Services\SysmonDrv\;\Services\Sysmon64\</TargetObject>
+        <TargetObject name="T1112,UAC" condition="contains any">\Policies\System\EnableLUA;\Policies\System\ConsentPromptBehaviorAdmin;\Policies\System\LocalAccountTokenFilterPolicy</TargetObject>
+        <TargetObject name="T1021.001,RDP" condition="contains any">\Terminal Server\fDenyTSConnections;\Terminal Server\WinStations\RDP-Tcp\PortNumber</TargetObject>
+        <TargetObject name="T1546.015,COMHijack" condition="contains">\Software\Classes\CLSID\</TargetObject>
+        <TargetObject name="T1137,OfficeTrust" condition="contains any">\Security\Trusted Documents\TrustRecords;\Security\VBAWarnings;\Security\AccessVBOM</TargetObject>
+      </RegistryEvent>
+    </RuleGroup>
+    <RuleGroup name="Registry-exclude" groupRelation="or">
+      <RegistryEvent onmatch="exclude">
+        <Image condition="is">C:\Windows\System32\svchost.exe</Image>
+        <Image condition="end with">\TiWorker.exe</Image>
+        <Image condition="end with">\TrustedInstaller.exe</Image>
+        <Image condition="begin with">C:\ProgramData\Microsoft\Windows Defender\Platform\</Image>
+        <TargetObject condition="end with">\Start</TargetObject>
+        <TargetObject condition="end with">\FailureActions</TargetObject>
+      </RegistryEvent>
+    </RuleGroup>
+
+    <!-- Event 15: Alternate data streams (Mark-of-the-Web on downloads) -->
+    <RuleGroup name="FileCreateStreamHash" groupRelation="or">
+      <FileCreateStreamHash onmatch="include">
+        <TargetFilename name="T1204,DownloadMOTW" condition="contains">\Downloads\</TargetFilename>
+        <TargetFilename name="T1564.004,ADS" condition="end with">.exe</TargetFilename>
+        <TargetFilename name="T1564.004,ADS" condition="end with">.dll</TargetFilename>
+        <TargetFilename name="T1564.004,ADS" condition="end with">.ps1</TargetFilename>
+        <TargetFilename name="T1564.004,ADS" condition="end with">.vbs</TargetFilename>
+        <TargetFilename name="T1564.004,ADS" condition="end with">.js</TargetFilename>
+        <TargetFilename name="T1564.004,ADS" condition="end with">.hta</TargetFilename>
+        <TargetFilename name="T1564.004,ADS" condition="end with">.bat</TargetFilename>
+        <TargetFilename name="T1564.004,ADS" condition="end with">.cmd</TargetFilename>
+        <TargetFilename name="T1564.004,ADS" condition="end with">.scr</TargetFilename>
+      </FileCreateStreamHash>
+    </RuleGroup>
+
+    <!-- Events 17/18: Named pipes - common C2 framework pipe names -->
+    <RuleGroup name="PipeEvent" groupRelation="or">
+      <PipeEvent onmatch="include">
+        <PipeName name="T1071,C2Pipe" condition="contains any">\msagent_;\MSSE-;\postex_;\status_;\mojo.5688.8052;\win_svc;\ntsvcs;\scerpc;\paexec;\remcom;\csexec</PipeName>
+      </PipeEvent>
+    </RuleGroup>
+
+    <!-- Events 19/20/21: WMI event subscriptions (persistence) - log all -->
+    <RuleGroup name="WmiEvent" groupRelation="or">
+      <WmiEvent onmatch="exclude"/>
+    </RuleGroup>
+
+    <!-- Event 22: DNS queries - log all except high-volume Microsoft infrastructure -->
+    <RuleGroup name="DnsQuery" groupRelation="or">
+      <DnsQuery onmatch="exclude">
+        <QueryName condition="end with">.windowsupdate.com</QueryName>
+        <QueryName condition="end with">.update.microsoft.com</QueryName>
+        <QueryName condition="end with">.delivery.mp.microsoft.com</QueryName>
+        <QueryName condition="end with">.msftncsi.com</QueryName>
+        <QueryName condition="end with">.events.data.microsoft.com</QueryName>
+        <QueryName condition="end with">.digicert.com</QueryName>
+        <QueryName condition="is">wpad</QueryName>
+        <QueryName condition="end with">.local</QueryName>
+      </DnsQuery>
+    </RuleGroup>
+
+    <!-- Event 23: File delete with archive - off (disk usage). Event 26 logs deletions without archiving. -->
+    <RuleGroup name="FileDelete" groupRelation="or">
+      <FileDelete onmatch="include"/>
+    </RuleGroup>
+
+    <!-- Event 24: Clipboard - off (privacy) -->
+    <RuleGroup name="ClipboardChange" groupRelation="or">
+      <ClipboardChange onmatch="include"/>
+    </RuleGroup>
+
+    <!-- Event 25: Process tampering (hollowing / herpaderping) - log all -->
+    <RuleGroup name="ProcessTampering" groupRelation="or">
+      <ProcessTampering onmatch="exclude">
+        <Image condition="end with">\msedge.exe</Image>
+        <Image condition="end with">\chrome.exe</Image>
+      </ProcessTampering>
+    </RuleGroup>
+
+    <!-- Event 26: File delete detected - scripts/binaries and anti-forensics in sensitive places -->
+    <RuleGroup name="FileDeleteDetected-include" groupRelation="or">
+      <FileDeleteDetected onmatch="include">
+        <!-- PMM-Tamper first: when several include rules match, Sysmon reports the FIRST rule name -->
+        <TargetFilename name="T1070,PMM-Tamper" condition="begin with">C:\ProgramData\ProtectMyMachine\Scripts\</TargetFilename>
+        <TargetFilename name="T1070,PMM-Tamper" condition="begin with">C:\ProgramData\ProtectMyMachine\Config\</TargetFilename>
+        <TargetFilename name="T1070.004,DeleteExecutable" condition="end with">.exe</TargetFilename>
+        <TargetFilename name="T1070.004,DeleteExecutable" condition="end with">.dll</TargetFilename>
+        <TargetFilename name="T1070.004,DeleteExecutable" condition="end with">.ps1</TargetFilename>
+        <TargetFilename name="T1070.004,DeleteExecutable" condition="end with">.vbs</TargetFilename>
+        <TargetFilename name="T1070.004,DeleteExecutable" condition="end with">.bat</TargetFilename>
+        <TargetFilename name="T1070.004,DeleteExecutable" condition="end with">.cmd</TargetFilename>
+        <TargetFilename name="T1070.004,DeleteExecutable" condition="end with">.hta</TargetFilename>
+        <TargetFilename name="T1070.004,DeleteExecutable" condition="end with">.scr</TargetFilename>
+        <TargetFilename name="T1070.001,DeleteLogs" condition="end with">.evtx</TargetFilename>
+        <TargetFilename name="T1490,DeleteBackup" condition="end with">.vhd</TargetFilename>
+        <TargetFilename name="T1490,DeleteBackup" condition="end with">.vhdx</TargetFilename>
+        <TargetFilename name="T1490,DeleteBackup" condition="end with">.bak</TargetFilename>
+        <TargetFilename name="T1490,DeleteBackup" condition="end with">.wbcat</TargetFilename>
+      </FileDeleteDetected>
+    </RuleGroup>
+    <RuleGroup name="FileDeleteDetected-exclude" groupRelation="or">
+      <FileDeleteDetected onmatch="exclude">
+        <Image condition="end with">\TiWorker.exe</Image>
+        <Image condition="end with">\TrustedInstaller.exe</Image>
+        <Image condition="begin with">C:\ProgramData\Microsoft\Windows Defender\</Image>
+        <TargetFilename condition="contains">\AppData\Local\Temp\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\SoftwareDistribution\</TargetFilename>
+        <TargetFilename condition="begin with">C:\ProgramData\ProtectMyMachine\Reports\</TargetFilename>
+        <TargetFilename condition="begin with">C:\ProgramData\ProtectMyMachine\Evidence\</TargetFilename>
+      </FileDeleteDetected>
+    </RuleGroup>
+
+    <!-- Events 27/28: File blocking - left off (enforcement can break software; consider after tuning) -->
+
+    <!-- Event 29: New executable (PE) written to disk -->
+    <RuleGroup name="FileExecutableDetected" groupRelation="or">
+      <FileExecutableDetected onmatch="exclude">
+        <Image condition="end with">\TiWorker.exe</Image>
+        <Image condition="end with">\TrustedInstaller.exe</Image>
+        <Image condition="begin with">C:\ProgramData\Microsoft\Windows Defender\</Image>
+        <TargetFilename condition="begin with">C:\Windows\SoftwareDistribution\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\WinSxS\</TargetFilename>
+      </FileExecutableDetected>
+    </RuleGroup>
+
+  </EventFiltering>
+</Sysmon>

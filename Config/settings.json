@@ -1,0 +1,24 @@
+{
+  "TeamsWebhookUrl": "",
+  "ToastNotifications": true,
+  "MinAlertSeverity": "High",
+  "ReportRetentionDays": 90,
+  "CriticalFolders": [
+    "%SystemRoot%\\System32\\drivers\\etc",
+    "%SystemRoot%\\System32\\Tasks",
+    "%SystemRoot%\\System32\\GroupPolicy",
+    "%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs\\StartUp",
+    "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup",
+    "%ProgramData%\\ProtectMyMachine\\Scripts",
+    "%ProgramData%\\ProtectMyMachine\\Config",
+    "%USERPROFILE%\\.ssh"
+  ],
+  "FimExcludeExtensions": [".log", ".tmp", ".etl"],
+  "FimMaxFileSizeMB": 200,
+  "LogAnalysisHours": 24,
+  "FailedLogonThreshold": 10,
+  "BehaviorLearningDays": 14,
+  "BehaviorRetentionDays": 90,
+  "OffBoxExportPath": "",
+  "IsolationAllowList": []
+}

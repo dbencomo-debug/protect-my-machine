@@ -1,0 +1,33 @@
+# Protect My Machine - files that must never be committed
+
+# Runtime output (created under C:\ProgramData\ProtectMyMachine on each machine)
+Logs/
+Reports/
+Baselines/
+Evidence/
+Quarantine/
+*.log
+RunHistory.csv
+PatchRunHistory.csv
+
+# Release builds - publish these as release artefacts, not as source
+dist/
+*.zip
+
+# Machine-specific settings (copy Config/settings.json to settings.local.json for local values)
+Config/settings.local.json
+
+# Code-signing material - keep in the certificate store or a vault, never in Git
+*.pfx
+*.p12
+*.cer
+*.key
+*.pvk
+
+# Editor and OS clutter
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store

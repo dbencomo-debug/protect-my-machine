@@ -1,0 +1,51 @@
+name: PowerShell checks
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: PowerShell checks
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Syntax check (parse only, nothing is executed)
+        shell: powershell
+        run: |
+          $failed = 0
+          Get-ChildItem -Path . -Include *.ps1,*.psm1,*.psd1 -Recurse | ForEach-Object {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            foreach ($e in $errors) {
+              Write-Host "::error file=$($_.FullName),line=$($e.Extent.StartLineNumber)::$($e.Message)"
+              $failed++
+            }
+          }
+          if ($failed -gt 0) { throw "$failed syntax error(s) found" }
+          Write-Host "All scripts parse cleanly."
+
+      - name: PSScriptAnalyzer
+        shell: powershell
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          $results = Invoke-ScriptAnalyzer -Path .\Scripts -Recurse -Settings .\PSScriptAnalyzerSettings.psd1
+          $results | Format-Table -AutoSize | Out-String -Width 220 | Write-Host
+          $errors = @($results | Where-Object Severity -eq 'Error')
+          if ($errors.Count -gt 0) { throw "$($errors.Count) PSScriptAnalyzer error(s)" }
+
+      - name: Version file matches the changelog
+        shell: powershell
+        run: |
+          $v = (Get-Content .\VERSION -Raw).Trim()
+          if (-not (Select-String -Path .\CHANGELOG.md -Pattern ([regex]::Escape("[$v]")) -Quiet)) {
+            throw "CHANGELOG.md has no entry for version $v"
+          }
